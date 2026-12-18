@@ -24,6 +24,19 @@ import kotlinx.coroutines.withContext
 import java.io.IOException
 
 class MainActivity : ComponentActivity() {
+    private var tick by mutableIntStateOf(0)
+
+    override fun onResume() {
+        super.onResume()
+        tick++
+    }
+
+    private fun a11yEnabled(): Boolean {
+        val enabled = Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) ?: return false
+        return enabled.contains("$packageName/${TelegramMediaService::class.java.name}") ||
+            enabled.contains("$packageName/.TelegramMediaService")
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         showScreen()
@@ -39,7 +52,14 @@ class MainActivity : ComponentActivity() {
             MaterialTheme {
                 MediaLabScreen(
                     incoming = collectUris(intent),
-                    overlayAllowed = Settings.canDrawOverlays(this),
+                    overlayAllowed = Settings.canDrawOverlays(this).also { tick },
+                    a11yAllowed = a11yEnabled().also { tick },
+                    onOpenA11y = { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
+                    onOpenTelegram = {
+                        listOf("org.telegram.messenger", "org.telegram.messenger.web", "org.thunderdog.challegram")
+                            .firstNotNullOfOrNull { packageManager.getLaunchIntentForPackage(it) }
+                            ?.let { startActivity(it) }
+                    },
                     onRequestOverlay = {
                         if (!Settings.canDrawOverlays(this)) {
                             startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
@@ -132,6 +152,9 @@ class MainActivity : ComponentActivity() {
 private fun MediaLabScreen(
     incoming: List<Uri>,
     overlayAllowed: Boolean,
+    a11yAllowed: Boolean,
+    onOpenA11y: () -> Unit,
+    onOpenTelegram: () -> Unit,
     onRequestOverlay: () -> Unit,
     onStopOverlay: () -> Unit,
     onImport: (List<Uri>, (String) -> Unit) -> Unit
@@ -161,6 +184,16 @@ private fun MediaLabScreen(
                     OutlinedButton(onClick = onStopOverlay, modifier = Modifier.fillMaxWidth()) {
                         Text("Stop Floating Popup")
                     }
+                }
+            }
+            Card {
+                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Telegram auto-save", style = MaterialTheme.typography.titleMedium)
+                    Text("1) Accessibility ON  2) Floating popup ON  3) Telegram chat తెరవండి  4) bubble → START")
+                    Text(if (a11yAllowed) "Accessibility: ON ✓" else "Accessibility: OFF — enable \"MediaLab Telegram Saver\"")
+                    Button(onClick = onOpenA11y, modifier = Modifier.fillMaxWidth()) { Text("Open Accessibility settings") }
+                    OutlinedButton(onClick = onOpenTelegram, modifier = Modifier.fillMaxWidth()) { Text("Open Telegram") }
+                    Text("Telegram లో Save to gallery ఉన్న media మాత్రమే save అవుతుంది; protected/restricted chats skip అవుతాయి.", style = MaterialTheme.typography.bodySmall)
                 }
             }
             Text("In Telegram, use Share → MediaLab for media Telegram allows you to share.")

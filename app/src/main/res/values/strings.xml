@@ -1,0 +1,3 @@
+<resources>
+    <string name="a11y_desc">MediaLab reads the open Telegram chat on screen, opens each photo/video and uses Telegram\'s own Save to gallery option. Protected content is skipped.</string>
+</resources>
