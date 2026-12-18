@@ -1,5 +1,4 @@
 package com.nikhil.media
-
 import android.content.ContentValues
 import android.content.Intent
 import android.net.Uri
@@ -11,8 +10,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -23,102 +20,157 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.IOException
 
-data class MediaInfo(val name:String,val mime:String,val size:Long?,val duration:String)
-
-class MainActivity:ComponentActivity(){
-    override fun onCreate(savedInstanceState:Bundle?){
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val incoming=extractUris(intent)
         setContent {
             MaterialTheme {
                 MediaLabScreen(
-                    incoming=incoming,
-                    onImport={ uri, done ->
+                    incoming = collectUris(intent),
+                    onImport = { uris, done ->
                         lifecycleScope.launch {
-                            val result=withContext(Dispatchers.IO){ runCatching { importMedia(uri) } }
-                            done(result.fold({ "Saved: $it" },{ "Failed: ${it.message ?: "unknown error"}" }))
+                            val results = withContext(Dispatchers.IO) {
+                                uris.map { uri -> runCatching { importMedia(uri) } }
+                            }
+                            val report = results.mapIndexed { index, result ->
+                                val name = queryName(uris[index])
+                                result.fold(
+                                    { "✓ $name — saved to $it" },
+                                    { "✕ $name — ${it.message ?: "failed"}" }
+                                )
+                            }.joinToString("\n")
+                            done(report)
                         }
                     }
                 )
             }
         }
     }
-    override fun onNewIntent(intent:Intent){
+
+    override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
     }
-    private fun extractUris(source:Intent?):List<Uri>{
-        if(source==null) return emptyList()
-        val list= mutableListOf<Uri>()
-        source.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)?.let{list.add(it)}
-        source.clipData?.let{clip-> for(i in 0 until clip.itemCount) clip.getItemAt(i).uri?.let{list.add(it)} }
-        return list.distinct()
-    }
-    private fun importMedia(uri:Uri):String{
-        val resolver=contentResolver
-        val name=resolver.query(uri,arrayOf(OpenableColumns.DISPLAY_NAME),null,null,null)?.use{
-            if(it.moveToFirst()) it.getString(0) else null
-        } ?: "media_${System.currentTimeMillis()}"
-        val mime=resolver.getType(uri) ?: "application/octet-stream"
-        val values=ContentValues().apply{
-            put(MediaStore.MediaColumns.DISPLAY_NAME,name)
-            put(MediaStore.MediaColumns.MIME_TYPE,mime)
-            put(MediaStore.MediaColumns.RELATIVE_PATH,"Download/MediaLab")
-            put(MediaStore.MediaColumns.IS_PENDING,1)
+
+    private fun collectUris(source: Intent?): List<Uri> {
+        if (source == null) return emptyList()
+        val found = mutableListOf<Uri>()
+        if (source.action == Intent.ACTION_SEND) {
+            @Suppress("DEPRECATION")
+            source.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)?.let(found::add)
         }
-        val dest=resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI,values)
+        if (source.action == Intent.ACTION_SEND_MULTIPLE) {
+            @Suppress("DEPRECATION")
+            source.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)?.let(found::addAll)
+        }
+        source.clipData?.let { clip ->
+            for (i in 0 until clip.itemCount) clip.getItemAt(i).uri?.let(found::add)
+        }
+        source.data?.let(found::add)
+        return found.distinct()
+    }
+
+    private fun queryName(uri: Uri): String =
+        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+            if (it.moveToFirst()) it.getString(0) ?: "Media" else "Media"
+        } ?: "Media"
+
+    private fun importMedia(uri: Uri): String {
+        val resolver = contentResolver
+        val name = queryName(uri).ifBlank { "media_${System.currentTimeMillis()}" }
+        val mime = resolver.getType(uri) ?: "application/octet-stream"
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+            put(MediaStore.MediaColumns.MIME_TYPE, mime)
+            put(MediaStore.MediaColumns.RELATIVE_PATH, "Download/MediaLab")
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
+        }
+        val destination = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
             ?: throw IOException("Cannot create destination")
-        try{
-            val input=resolver.openInputStream(uri) ?: throw IOException("Cannot read shared media")
-            input.use{ins->
-                val output=resolver.openOutputStream(dest,"w") ?: throw IOException("Cannot write destination")
-                output.use{outs->
-                    val buffer=ByteArray(1024*1024)
-                    while(true){val n=ins.read(buffer); if(n<0) break; outs.write(buffer,0,n)}
-                    outs.flush()
+        try {
+            val input = resolver.openInputStream(uri) ?: throw IOException("Cannot read shared media")
+            input.use { source ->
+                val output = resolver.openOutputStream(destination, "w")
+                    ?: throw IOException("Cannot write destination")
+                output.use { sink ->
+                    val buffer = ByteArray(1024 * 1024)
+                    while (true) {
+                        val count = source.read(buffer)
+                        if (count < 0) break
+                        sink.write(buffer, 0, count)
+                    }
+                    sink.flush()
                 }
             }
-            resolver.update(dest,ContentValues().apply{put(MediaStore.MediaColumns.IS_PENDING,0)},null,null)
+            resolver.update(destination, ContentValues().apply {
+                put(MediaStore.MediaColumns.IS_PENDING, 0)
+            }, null, null)
             return "Download/MediaLab/$name"
-        }catch(e:Exception){resolver.delete(dest,null,null);throw e}
+        } catch (error: Exception) {
+            resolver.delete(destination, null, null)
+            throw error
+        }
     }
 }
 
 @Composable
-private fun MediaLabScreen(incoming:List<Uri>,onImport:(Uri,(String)->Unit)->Unit){
-    val context= androidx.compose.ui.platform.LocalContext.current
-    var status by remember{mutableStateOf(if(incoming.isNotEmpty()) "Media received. Tap Import to save." else "Ready. Share media from Telegram to MediaLab, or choose a file below.")}
-    var busy by remember{mutableStateOf(false)}
-    var selected by remember{mutableStateOf(incoming)}
-    val picker=rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()){uris->
-        if(uris.isNotEmpty()){selected=uris;status="${uris.size} file(s) selected."}
+private fun MediaLabScreen(
+    incoming: List<Uri>,
+    onImport: (List<Uri>, (String) -> Unit) -> Unit
+) {
+    var selected by remember { mutableStateOf(incoming) }
+    var status by remember {
+        mutableStateOf(if (incoming.isNotEmpty()) "Received ${incoming.size} shared file(s). Ready to import." else "Ready. Share media from Telegram or choose files below.")
     }
-    Surface(Modifier.fillMaxSize(),color=MaterialTheme.colorScheme.background){
-        Column(Modifier.fillMaxSize().padding(20.dp),verticalArrangement=Arrangement.spacedBy(16.dp)){
-            Text("MediaLab",style=MaterialTheme.typography.headlineLarge)
-            Text("Telegram media companion",style=MaterialTheme.typography.titleMedium)
-            Text("Receive media using Telegram → Share → MediaLab. Or select media directly from your device.")
+    var busy by remember { mutableStateOf(false) }
+    val picker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            selected = uris
+            status = "${uris.size} file(s) selected."
+        }
+    }
+    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+        Column(Modifier.fillMaxSize().padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            Text("MediaLab", style = MaterialTheme.typography.headlineLarge)
+            Text("Telegram media companion", style = MaterialTheme.typography.titleMedium)
+            Text("In Telegram, choose Share → MediaLab. You can also select multiple files directly.")
             Card {
-                Column(Modifier.fillMaxWidth().padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
-                    Text("Selected files: ${selected.size}",style=MaterialTheme.typography.titleMedium)
-                    Button(onClick={picker.launch(arrayOf("video/*","image/*","audio/*","application/*"))},enabled=!busy,modifier=Modifier.fillMaxWidth()){Text("Choose media")}
-                    Button(onClick={
-                        if(selected.isNotEmpty()){
-                            busy=true
-                            onImport(selected.first()){msg->status=msg;busy=false;selected=emptyList()}
-                        }
-                    },enabled=!busy && selected.isNotEmpty(),modifier=Modifier.fillMaxWidth()){Text(if(busy) "Saving…" else "Import selected media")}
-                    if(busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Selected files: ${selected.size}", style = MaterialTheme.typography.titleMedium)
+                    Button(
+                        onClick = { picker.launch(arrayOf("video/*", "image/*", "audio/*", "application/*")) },
+                        enabled = !busy, modifier = Modifier.fillMaxWidth()
+                    ) { Text("Choose media") }
+                    Button(
+                        onClick = {
+                            if (selected.isNotEmpty()) {
+                                busy = true
+                                onImport(selected) { report ->
+                                    status = report
+                                    busy = false
+                                    selected = emptyList()
+                                }
+                            }
+                        },
+                        enabled = !busy && selected.isNotEmpty(),
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text(if (busy) "Saving files…" else "Save all selected files") }
+                    if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                 }
             }
-            Card(Modifier.fillMaxWidth()){
-                Column(Modifier.padding(16.dp)){
-                    Text("Status",style=MaterialTheme.typography.titleSmall)
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp)) {
+                    Text("Import status", style = MaterialTheme.typography.titleSmall)
                     Text(status)
                 }
             }
-            Text("Saved files appear in Download/MediaLab.")
-            Text("Note: Telegram's server-side upload/download limits cannot be changed by a companion app. Only media Telegram allows you to share or that you can access through Android's picker can be imported.",style=MaterialTheme.typography.bodySmall)
+            Text("Destination: Download/MediaLab")
+            Text(
+                "Large files are streamed in chunks, not loaded fully into memory. Telegram server limits cannot be changed by a companion app. Paid/protected media and private app caches are not bypassed.",
+                style = MaterialTheme.typography.bodySmall
+            )
         }
     }
 }
