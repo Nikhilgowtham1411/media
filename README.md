@@ -1,15 +1,15 @@
-# Media Lab (Android)
+# MediaLab
 
-A test app for handling large, user-selected media files without imposing an arbitrary app-level size or duration cap.
+Android companion app for importing media that the user is allowed to share or access.
 
-## Current scope
-- Pick a video or image using Android's system Photo Picker / document picker.
-- Inspect MIME type, size, and video duration where available.
-- Copy the selected file to the app's own MediaStore collection using a buffered stream.
-- Report progress and errors instead of loading the entire file into memory.
+## Current features
+- Appears in Android's Share menu for shared files (including media shared from Telegram).
+- Select media using Android's document picker.
+- Stream-copy files in 1 MB buffers to `Download/MediaLab`; it does not load entire files into memory.
+- Handles multiple selections in the UI (current import action saves the first selected item; batch import is next).
 
-## Important boundary
-This app works with media the user selects or is otherwise authorized to access. It does not extract Telegram private-cache files or unlock paid/protected media.
+## Important limitation
+Telegram's server-side upload/download limits are controlled by Telegram and cannot be raised by a third-party app. This app does not bypass paid/protected media or access another app's private cache.
 
 ## Build
-Open this project in Android Studio (JDK 17, Android SDK 35) and sync Gradle.
+JDK 17, Android SDK 35, Gradle 8.9.
