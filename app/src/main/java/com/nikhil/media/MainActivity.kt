@@ -67,6 +67,7 @@ class MainActivity : ComponentActivity() {
                     incoming = collectUris(intent),
                     overlayAllowed = Settings.canDrawOverlays(this).also { tick },
                     a11yAllowed = a11yEnabled().also { tick },
+                    onOpenBrowser = { startActivity(Intent(this, BrowserActivity::class.java)) },
                     onOpenA11y = { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
                     onOpenTelegram = {
                         listOf("org.telegram.messenger", "org.telegram.messenger.web", "org.thunderdog.challegram")
@@ -178,6 +179,7 @@ private fun MediaLabScreen(
     incoming: List<Uri>,
     overlayAllowed: Boolean,
     a11yAllowed: Boolean,
+    onOpenBrowser: () -> Unit,
     onOpenA11y: () -> Unit,
     onOpenTelegram: () -> Unit,
     onRequestOverlay: () -> Unit,
@@ -209,6 +211,13 @@ private fun MediaLabScreen(
                     OutlinedButton(onClick = onStopOverlay, modifier = Modifier.fillMaxWidth()) {
                         Text("Stop Floating Popup")
                     }
+                }
+            }
+            Card {
+                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Telegram Web downloader", style = MaterialTheme.typography.titleMedium)
+                    Text("Telegram Web లో login → chat open → ⬇ Detect media → preview చూసి select → Download")
+                    Button(onClick = onOpenBrowser, modifier = Modifier.fillMaxWidth()) { Text("Open Telegram Web") }
                 }
             }
             Card {
