@@ -1,10 +1,13 @@
 package com.nikhil.media
+
 import android.content.ContentValues
 import android.content.Intent
 import android.net.Uri
+import android.net.wifi.WifiManager
 import android.os.Bundle
 import android.provider.MediaStore
 import android.provider.OpenableColumns
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -23,10 +26,28 @@ import java.io.IOException
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        showScreen()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+    }
+
+    private fun showScreen() {
         setContent {
             MaterialTheme {
                 MediaLabScreen(
                     incoming = collectUris(intent),
+                    overlayAllowed = Settings.canDrawOverlays(this),
+                    onRequestOverlay = {
+                        if (!Settings.canDrawOverlays(this)) {
+                            startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+                        } else {
+                            startService(Intent(this, FloatingPopupService::class.java))
+                        }
+                    },
+                    onStopOverlay = { stopService(Intent(this, FloatingPopupService::class.java)) },
                     onImport = { uris, done ->
                         lifecycleScope.launch {
                             val results = withContext(Dispatchers.IO) {
@@ -45,11 +66,6 @@ class MainActivity : ComponentActivity() {
                 )
             }
         }
-    }
-
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        setIntent(intent)
     }
 
     private fun collectUris(source: Intent?): List<Uri> {
@@ -90,8 +106,7 @@ class MainActivity : ComponentActivity() {
         try {
             val input = resolver.openInputStream(uri) ?: throw IOException("Cannot read shared media")
             input.use { source ->
-                val output = resolver.openOutputStream(destination, "w")
-                    ?: throw IOException("Cannot write destination")
+                val output = resolver.openOutputStream(destination, "w") ?: throw IOException("Cannot write destination")
                 output.use { sink ->
                     val buffer = ByteArray(1024 * 1024)
                     while (true) {
@@ -116,16 +131,17 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun MediaLabScreen(
     incoming: List<Uri>,
+    overlayAllowed: Boolean,
+    onRequestOverlay: () -> Unit,
+    onStopOverlay: () -> Unit,
     onImport: (List<Uri>, (String) -> Unit) -> Unit
 ) {
     var selected by remember { mutableStateOf(incoming) }
     var status by remember {
-        mutableStateOf(if (incoming.isNotEmpty()) "Received ${incoming.size} shared file(s). Ready to import." else "Ready. Share media from Telegram or choose files below.")
+        mutableStateOf(if (incoming.isNotEmpty()) "Received ${incoming.size} shared file(s). Ready to import." else "Ready. Share accessible media from Telegram or choose files below.")
     }
     var busy by remember { mutableStateOf(false) }
-    val picker = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenMultipleDocuments()
-    ) { uris ->
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isNotEmpty()) {
             selected = uris
             status = "${uris.size} file(s) selected."
@@ -135,28 +151,37 @@ private fun MediaLabScreen(
         Column(Modifier.fillMaxSize().padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Text("MediaLab", style = MaterialTheme.typography.headlineLarge)
             Text("Telegram media companion", style = MaterialTheme.typography.titleMedium)
-            Text("In Telegram, choose Share → MediaLab. You can also select multiple files directly.")
+            Card {
+                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Floating Popup", style = MaterialTheme.typography.titleMedium)
+                    Text(if (overlayAllowed) "Overlay permission granted." else "Allow display over other apps to use the floating popup.")
+                    Button(onClick = onRequestOverlay, modifier = Modifier.fillMaxWidth()) {
+                        Text(if (overlayAllowed) "Show Floating Popup" else "Grant permission & enable popup")
+                    }
+                    OutlinedButton(onClick = onStopOverlay, modifier = Modifier.fillMaxWidth()) {
+                        Text("Stop Floating Popup")
+                    }
+                }
+            }
+            Text("In Telegram, use Share → MediaLab for media Telegram allows you to share.")
             Card {
                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("Selected files: ${selected.size}", style = MaterialTheme.typography.titleMedium)
-                    Button(
-                        onClick = { picker.launch(arrayOf("video/*", "image/*", "audio/*", "application/*")) },
-                        enabled = !busy, modifier = Modifier.fillMaxWidth()
-                    ) { Text("Choose media") }
-                    Button(
-                        onClick = {
-                            if (selected.isNotEmpty()) {
-                                busy = true
-                                onImport(selected) { report ->
-                                    status = report
-                                    busy = false
-                                    selected = emptyList()
-                                }
+                    Button(onClick = { picker.launch(arrayOf("video/*", "image/*", "audio/*", "application/*")) }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+                        Text("Choose media")
+                    }
+                    Button(onClick = {
+                        if (selected.isNotEmpty()) {
+                            busy = true
+                            onImport(selected) { report ->
+                                status = report
+                                busy = false
+                                selected = emptyList()
                             }
-                        },
-                        enabled = !busy && selected.isNotEmpty(),
-                        modifier = Modifier.fillMaxWidth()
-                    ) { Text(if (busy) "Saving files…" else "Save all selected files") }
+                        }
+                    }, enabled = !busy && selected.isNotEmpty(), modifier = Modifier.fillMaxWidth()) {
+                        Text(if (busy) "Saving files…" else "Save all selected files")
+                    }
                     if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                 }
             }
@@ -167,10 +192,7 @@ private fun MediaLabScreen(
                 }
             }
             Text("Destination: Download/MediaLab")
-            Text(
-                "Large files are streamed in chunks, not loaded fully into memory. Telegram server limits cannot be changed by a companion app. Paid/protected media and private app caches are not bypassed.",
-                style = MaterialTheme.typography.bodySmall
-            )
+            Text("Large files are streamed in chunks. Telegram server limits cannot be changed by a companion app; paid/protected media and private app caches are not bypassed.", style = MaterialTheme.typography.bodySmall)
         }
     }
 }
