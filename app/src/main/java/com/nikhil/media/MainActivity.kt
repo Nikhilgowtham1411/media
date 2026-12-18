@@ -12,7 +12,15 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import android.widget.Toast
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -25,6 +33,7 @@ import java.io.IOException
 
 class MainActivity : ComponentActivity() {
     private var tick by mutableIntStateOf(0)
+    private var showList by mutableStateOf(false)
 
     override fun onResume() {
         super.onResume()
@@ -39,18 +48,22 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        showList = intent?.getBooleanExtra("list", false) == true
         showScreen()
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        if (intent.getBooleanExtra("list", false)) showList = true
     }
 
     private fun showScreen() {
         setContent {
             MaterialTheme {
-                MediaLabScreen(
+                if (showList && Bridge.items.isNotEmpty()) {
+                    MediaListScreen(onBack = { showList = false }, onDownload = { downloadSelected() })
+                } else MediaLabScreen(
                     incoming = collectUris(intent),
                     overlayAllowed = Settings.canDrawOverlays(this).also { tick },
                     a11yAllowed = a11yEnabled().also { tick },
@@ -86,6 +99,18 @@ class MainActivity : ComponentActivity() {
                 )
             }
         }
+    }
+
+    private fun downloadSelected() {
+        val svc = TelegramMediaService.instance
+        if (svc == null) {
+            Toast.makeText(this, "Accessibility ON చేయండి", Toast.LENGTH_LONG).show()
+            return
+        }
+        listOf("org.telegram.messenger", "org.telegram.messenger.web", "org.thunderdog.challegram")
+            .firstNotNullOfOrNull { packageManager.getLaunchIntentForPackage(it) }
+            ?.let { startActivity(it) }
+        svc.startDownload()
     }
 
     private fun collectUris(source: Intent?): List<Uri> {
@@ -226,6 +251,45 @@ private fun MediaLabScreen(
             }
             Text("Destination: Download/MediaLab")
             Text("Large files are streamed in chunks. Telegram server limits cannot be changed by a companion app; paid/protected media and private app caches are not bypassed.", style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}
+
+
+@Composable
+private fun MediaListScreen(onBack: () -> Unit, onDownload: () -> Unit) {
+    val list = Bridge.items
+    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+        Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = onBack) { Text("← Home") }
+                Text("Chat media (${list.size})", style = MaterialTheme.typography.titleLarge)
+            }
+            Text(Bridge.status, style = MaterialTheme.typography.bodySmall)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { list.forEach { it.selected = true } }) { Text("All") }
+                OutlinedButton(onClick = { list.forEach { it.selected = false } }) { Text("None") }
+            }
+            LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                items(list, key = { it.key }) { m ->
+                    Card(Modifier.fillMaxWidth().clickable { m.selected = !m.selected }) {
+                        Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Checkbox(checked = m.selected, onCheckedChange = { m.selected = it })
+                            m.thumb?.let {
+                                Image(it.asImageBitmap(), null, Modifier.size(96.dp, 72.dp), contentScale = ContentScale.Crop)
+                            }
+                            Column(Modifier.weight(1f)) {
+                                Text(m.label, maxLines = 3, style = MaterialTheme.typography.bodyMedium)
+                                if (m.state.isNotEmpty()) Text(m.state, style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+                    }
+                }
+            }
+            if (Bridge.running) LinearProgressIndicator(Modifier.fillMaxWidth())
+            Button(onClick = onDownload, enabled = !Bridge.running && list.any { it.selected && it.state.isEmpty() }, modifier = Modifier.fillMaxWidth()) {
+                Text("Download selected (${list.count { it.selected && it.state.isEmpty() }})")
+            }
         }
     }
 }

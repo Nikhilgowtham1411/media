@@ -92,6 +92,12 @@ class FloatingPopupService : Service() {
         statusView = st
         box.addView(st)
         box.addView(button("START", Color.rgb(40, 105, 220)) { onStart() }, LinearLayout.LayoutParams(-1, -2))
+        box.addView(button("OPEN LIST", Color.rgb(70, 80, 100)) {
+            hidePanel()
+            startActivity(Intent(this, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                .putExtra("list", true))
+        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(8) })
         box.addView(button("STOP", Color.rgb(170, 60, 60)) { TelegramMediaService.instance?.stopScan() },
             LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(8) })
         box.addView(TextView(this).apply {
